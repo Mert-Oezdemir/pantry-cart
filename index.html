@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pantry Cart</title>
+<style>
+  :root { color-scheme: light; --ink:#253338; --paper:#fbf9e9; --line:#969981; --pink:#ffd0bd; --green:#d8e2b4; --blue:#d2e4ee }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--paper); color:var(--ink); font:1rem/1.5 'Trebuchet MS', sans-serif }
+  h1,h2,h3,p { margin:0 }
+  h1 { font:700 clamp(3.5rem, 11vw, 9rem)/.83 Georgia,serif; letter-spacing:-.085em; max-width:8ch }
+  h2 { font:700 2rem/1 Georgia,serif; letter-spacing:-.04em }
+  button { min-height:44px; border:1px solid var(--ink); border-radius:4px; padding:.5rem .8rem; background:transparent; color:inherit; font:inherit; cursor:pointer }
+  button:hover { background:var(--green) }
+  button:disabled { opacity:.55; cursor:default }
+  :focus-visible { outline:3px solid #23529b; outline-offset:3px }
+  .frame { max-width:78rem; margin:auto; padding:0 clamp(1rem,5vw,4rem) }
+  header { display:flex; justify-content:space-between; gap:1rem; align-items:center; padding:1rem 0; border-bottom:1px solid var(--line) }
+  header a { color:inherit; text-underline-offset:.25em }
+  .intro { display:flex; align-items:end; justify-content:space-between; flex-wrap:wrap; gap:1.5rem; padding:clamp(2rem,6vw,5rem) 0 }
+  .intro p { max-width:24ch; font-size:1.2rem }
+  main { display:grid; grid-template-columns:2fr minmax(17rem,1fr); gap:clamp(1rem,4vw,3rem); padding-bottom:4rem; align-items:start }
+  .shelf { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; margin-top:1rem }
+  .product { border:1px solid var(--line); display:grid; min-width:0; grid-template-rows:auto 1fr }
+  .product-body { padding:.75rem; display:flex; flex-direction:column; align-items:start; gap:.35rem }
+  .product-body button { margin-top:auto; width:100% }
+  .product h3 { line-height:1.2 }
+  .picture { min-height:9rem; display:grid; place-items:center; background:var(--swatch); overflow:hidden }
+  .package { width:3.9rem; height:6.7rem; border:2px solid var(--ink); border-radius:var(--shape); transform:rotate(-11deg); background:var(--paper); display:grid; place-items:center; box-shadow:.35rem .35rem 0 var(--ink); font:700 2.1rem Georgia,serif }
+  .package::before { content:''; width:calc(100% - 6px); height:1rem; border-bottom:2px solid var(--ink); background:var(--swatch); position:absolute; top:0; border-radius:var(--shape) }
+  .receipt { border:1px solid var(--line); padding:1.15rem; background:#fffdf3; box-shadow:5px 5px 0 #e4e1ca }
+  .receipt ol { margin:1rem 0; padding:0; list-style:none }
+  .receipt li { padding:.6rem 0; border-top:1px dashed var(--line) }
+  .receipt li p, .totals div { display:flex; justify-content:space-between; gap:.75rem }
+  .receipt .stepper { display:flex; align-items:center; gap:.5rem; margin-top:.35rem }
+  .stepper button { min-width:44px }
+  .totals { padding:.75rem 0; border-top:1px solid var(--ink); border-bottom:1px solid var(--ink); margin-bottom:.75rem }
+  .receipt > button { width:100% }
+  #notice { min-height:1.6em; margin-top:.5rem }
+  @media (max-width:820px) { .shelf { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+  @media (max-width:650px) { main { grid-template-columns:1fr } }
+</style>
+<div class="frame">
+  <header><strong>Pantry Cart</strong><a href="#receipt" id="cart-jump">Basket (0)</a></header>
+  <div class="intro"><h1>Good things in tins.</h1><p>Build a basket of fictional pantry staples. Your quantities stay on this device.</p></div>
+  <main>
+    <section aria-labelledby="shelf-heading"><h2 id="shelf-heading">On the shelf</h2><div id="shelf" class="shelf"></div></section>
+    <section class="receipt" id="receipt" aria-labelledby="receipt-heading">
+      <h2 id="receipt-heading">Your receipt</h2>
+      <ol id="basket"></ol>
+      <div id="totals" class="totals"></div>
+      <button type="button" id="clear">Empty basket</button>
+      <p id="notice" role="status"></p>
+    </section>
+  </main>
+</div>
+<script>
+  'use strict';
+  const products = [
+    { id:'beans', name:'Lemon butter beans', size:'380 g', cents:360, swatch:'#ffd0bd', shape:'12px', mark:'B' },
+    { id:'tomatoes', name:'Roasted plum tomatoes', size:'400 g', cents:425, swatch:'#efb5b5', shape:'12px', mark:'T' },
+    { id:'oats', name:'Golden rolled oats', size:'500 g', cents:475, swatch:'#d8e2b4', shape:'7px 7px 15px 15px', mark:'O' },
+    { id:'oil', name:'Juniper olive oil', size:'250 ml', cents:985, swatch:'#d2e4ee', shape:'50% 50% 5px 5px', mark:'J' },
+    { id:'tea', name:'Pear leaf tea', size:'16 bags', cents:640, swatch:'#f9e298', shape:'3px', mark:'P' },
+    { id:'salt', name:'Smoked flake salt', size:'90 g', cents:530, swatch:'#e7d5ef', shape:'20% 20% 8px 8px', mark:'S' }
+  ];
+  const currency = new Intl.NumberFormat('en-IE', { style:'currency', currency:'EUR' });
+  const money = cents => currency.format(cents / 100);
+  const shelf = document.getElementById('shelf');
+  const basket = document.getElementById('basket');
+  const totals = document.getElementById('totals');
+  const clear = document.getElementById('clear');
+  const notice = document.getElementById('notice');
+  const cartJump = document.getElementById('cart-jump');
+  let quantities = {};
+  try {
+    const saved = JSON.parse(localStorage.getItem('pantry-cart-v1') || '{}');
+    for (const { id } of products) {
+      const value = saved?.[id];
+      if (Number.isInteger(value) && value > 0 && value <= 99) quantities[id] = value;
+    }
+  } catch {}
+
+  shelf.innerHTML = products.map(item => `<article class="product">
+    <div class="picture" style="--swatch:${item.swatch};--shape:${item.shape}" aria-hidden="true"><span class="package">${item.mark}</span></div>
+    <div class="product-body"><h3>${item.name}</h3><p>${item.size} / ${money(item.cents)}</p>
+    <button type="button" data-id="${item.id}" data-change="1" aria-label="Add ${item.name}">Add to basket</button></div>
+  </article>`).join('');
+
+  function renderBasket() {
+    const selected = products.filter(item => quantities[item.id]);
+    const count = selected.reduce((sum, item) => sum + quantities[item.id], 0);
+    const total = selected.reduce((sum, item) => sum + quantities[item.id] * item.cents, 0);
+    basket.innerHTML = selected.map(item => `<li><p><strong>${item.name}</strong><span>${money(item.cents * quantities[item.id])}</span></p>
+      <div class="stepper"><button type="button" data-id="${item.id}" data-change="-1" aria-label="Remove one ${item.name}">−</button>
+      <span aria-label="Quantity">${quantities[item.id]}</span><button type="button" data-id="${item.id}" data-change="1" aria-label="Add one ${item.name}">+</button></div></li>`).join('');
+    totals.innerHTML = `<div><span>${count} ${count === 1 ? 'item' : 'items'}</span><strong>${money(total)}</strong></div>`;
+    cartJump.textContent = `Basket (${count})`;
+    clear.disabled = count === 0;
+  }
+
+  function save() {
+    try { localStorage.setItem('pantry-cart-v1', JSON.stringify(quantities)); } catch {}
+    renderBasket();
+  }
+
+  function changeQuantity(event) {
+    const button = event.target.closest('button[data-id]');
+    if (!button) return;
+    const { id, change } = button.dataset;
+    const item = products.find(product => product.id === id);
+    const quantity = (quantities[id] || 0) + Number(change);
+    if (quantity > 99) { notice.textContent = 'The basket holds up to 99 of each item.'; return; }
+    const fromBasket = basket.contains(button);
+    if (quantity > 0) quantities[id] = quantity;
+    else delete quantities[id];
+    save();
+    notice.textContent = `${item.name}: ${quantity} in basket.`;
+    if (fromBasket) {
+      const next = basket.querySelector(`button[data-id="${id}"][data-change="${change}"]`) || shelf.querySelector(`button[data-id="${id}"]`);
+      next?.focus({ preventScroll: true });
+    }
+  }
+
+  shelf.addEventListener('click', changeQuantity);
+  basket.addEventListener('click', changeQuantity);
+  clear.addEventListener('click', () => {
+    quantities = {};
+    save();
+    notice.textContent = 'Basket emptied.';
+    cartJump.focus({ preventScroll: true });
+  });
+  renderBasket();
+</script>
+</html>
